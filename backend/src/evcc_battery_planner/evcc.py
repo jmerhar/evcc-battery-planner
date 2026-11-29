@@ -29,11 +29,15 @@ class BatteryState:
     """The home battery as evcc reports it (all batteries together)."""
 
     soc: float  #: percent
-    capacity_kwh: float
-    min_soc: float  #: percent, the highest of the batteries' discharge reserves
-    max_soc: float  #: percent
+    #: kWh, None unless every battery reports its capacity (evcc otherwise sums what it has)
+    capacity_kwh: float | None
+    #: percent, the highest discharge reserve any battery reports; None when none reports one
+    min_soc: float | None
+    #: percent, the lowest charge limit any battery reports; 100 when none reports one
+    max_soc: float
     controllable: bool
-    modes: tuple[str, ...]
+    #: the modes every battery accepts
+    modes: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,7 @@ class LoadpointState:
     """One charging point, counted from 1."""
 
     number: int
+    #: as evcc reports it; evcc's energy history names a charging point by this title
     title: str
     charging: bool
     power_kw: float
@@ -109,20 +114,26 @@ class Evcc:
             loadpoints = tuple(
                 LoadpointState(
                     number=i + 1,
-                    title=str(lp.get("title") or f"loadpoint {i + 1}"),
+                    title=str(lp.get("title") or ""),
                     charging=bool(lp.get("charging")),
                     power_kw=_float(lp.get("chargePower")) / 1000,
                 )
                 for i, lp in enumerate(body.get("loadpoints") or [])
             )
+            reserves = [float(d["minSoc"]) for d in devices if _float(d.get("minSoc")) > 0]
+            # evcc reports 0 for a limit that isn't configured.
+            limits = [float(d["maxSoc"]) for d in devices if _float(d.get("maxSoc")) > 0]
+            known = all(_float(d.get("capacity")) > 0 for d in devices)
+            capacity = sum(_float(d.get("capacity")) for d in devices) if known else None
+            modes = frozenset.intersection(*(frozenset(d.get("modes") or ()) for d in devices))
             return State(
                 battery=BatteryState(
                     soc=_float(battery.get("soc")),
-                    capacity_kwh=_float(battery.get("capacity")),
-                    min_soc=max(_float(d.get("minSoc")) for d in devices),
-                    max_soc=min(_float(d.get("maxSoc"), 100.0) for d in devices),
+                    capacity_kwh=capacity,
+                    min_soc=max(reserves) if reserves else None,
+                    max_soc=min(limits) if limits else 100.0,
                     controllable=all(bool(d.get("controllable")) for d in devices),
-                    modes=tuple(devices[0].get("modes") or ()),
+                    modes=modes,
                 ),
                 loadpoints=loadpoints,
                 currency=body.get("currency") or None,

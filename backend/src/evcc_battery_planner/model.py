@@ -8,6 +8,7 @@ come from one fitted battery (an outdoor LFP pack) and are a starting point for 
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,7 +17,8 @@ import numpy as np
 def parse_curve(text: str) -> tuple[tuple[float, float], ...]:
     """A charge curve from ``"5:2.0,13:4.75,22:10"`` (°C:kW pairs), sorted by temperature.
 
-    Raises ValueError for anything else, including fewer than two points.
+    Raises ValueError for anything else: fewer than two points, a repeated temperature, a power of
+    0 kW or less, or a value that is not a finite number.
     """
     points = []
     for part in text.split(","):
@@ -29,8 +31,12 @@ def parse_curve(text: str) -> tuple[tuple[float, float], ...]:
         points.append((float(temp), float(kw)))
     if len(points) < 2:
         raise ValueError("a charge curve needs at least two °C:kW points")
+    if not all(math.isfinite(t) and math.isfinite(kw) for t, kw in points):
+        raise ValueError("charge curve values must be finite numbers")
     if any(kw <= 0 for _, kw in points):
         raise ValueError("charge curve powers must be above 0 kW")
+    if len({t for t, _ in points}) != len(points):
+        raise ValueError("charge curve temperatures must differ")
     return tuple(sorted(points))
 
 

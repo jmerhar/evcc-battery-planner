@@ -44,7 +44,7 @@ async def test_state(fake):
     )
     assert state.battery.controllable and "charge" in state.battery.modes
     assert state.loadpoints[0].charging and state.loadpoints[0].power_kw == pytest.approx(7.4)
-    assert state.loadpoints[1].title == "loadpoint 2" and state.loadpoints[1].power_kw == 0.0
+    assert state.loadpoints[1].title == "" and state.loadpoints[1].power_kw == 0.0
 
 
 async def test_state_without_a_battery_is_an_error(fake):

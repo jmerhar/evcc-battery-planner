@@ -100,7 +100,14 @@ def test_charge_curve_needs_a_source_and_a_location(monkeypatch):
         Settings()
 
 
+def with_curve(monkeypatch):
+    monkeypatch.setenv("CHARGE_CURVE", "5:2,22:10")
+    monkeypatch.setenv("LATITUDE", "52.0")
+    monkeypatch.setenv("LONGITUDE", "4.9")
+
+
 def test_influx_source_needs_all_parts_and_only_one_source(monkeypatch):
+    with_curve(monkeypatch)
     monkeypatch.setenv("TEMPERATURE_INFLUX_URL", "http://influx")
     with pytest.raises(ValidationError, match="together"):
         Settings()
@@ -124,6 +131,7 @@ def test_cell_temperature_sources(monkeypatch):
 
     client = httpx2.AsyncClient()
     assert cli.cell_temperature(Settings(), client) is None
+    with_curve(monkeypatch)
     monkeypatch.setenv("TEMPERATURE_URL", "http://t")
     assert isinstance(cli.cell_temperature(Settings(), client), HttpTemperature)
     monkeypatch.delenv("TEMPERATURE_URL")
@@ -192,11 +200,12 @@ async def test_run_plans_keeps_and_releases(monkeypatch):
     task = asyncio.create_task(cli.run(settings))
     for _ in range(200):
         await asyncio.sleep(0.01)
-        if fake.modes:
+        if fake.released:
             break
     os.kill(os.getpid(), __import__("signal").SIGTERM)
     await asyncio.wait_for(task, 5)
-    assert fake.modes and fake.released == 1
+    # The first keep hands the battery to evcc so its watchdog re-arms; stopping releases it again.
+    assert fake.modes == [] and fake.released == 2
 
 
 def test_healthcheck(tmp_path, capsys):
@@ -207,3 +216,29 @@ def test_healthcheck(tmp_path, capsys):
     (tmp_path / STATUS_FILE).write_text(json.dumps({"at": old.isoformat()}))
     assert healthcheck.main() == 1
     assert "last status" in capsys.readouterr().err
+
+
+def test_charge_level_settings(monkeypatch):
+    monkeypatch.setenv("TOP_SOC", "0.9")  # a fraction where a percentage is meant
+    with pytest.raises(ValidationError):
+        Settings()
+    monkeypatch.delenv("TOP_SOC")
+    monkeypatch.setenv("MIN_SOC", "60")
+    monkeypatch.setenv("MAX_SOC", "50")
+    with pytest.raises(ValidationError, match="MIN_SOC must be below MAX_SOC"):
+        Settings()
+    monkeypatch.setenv("MAX_SOC", "90")
+    monkeypatch.setenv("CAPACITY_KWH", "12.5")
+    p = Settings().parameters()
+    assert (p.capacity_kwh, p.min_soc, p.max_soc) == (12.5, 60.0, 90.0)
+
+
+def test_a_temperature_source_without_a_curve_is_refused(monkeypatch):
+    monkeypatch.setenv("TEMPERATURE_URL", "http://t")
+    with pytest.raises(ValidationError, match="no CHARGE_CURVE"):
+        Settings()
+
+
+def test_zone_reaches_the_controller(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Amsterdam")
+    assert str(Settings().parameters().zone) == "Europe/Amsterdam"

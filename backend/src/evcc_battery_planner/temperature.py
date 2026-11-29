@@ -7,6 +7,7 @@ InfluxDB 3 query over data already being recorded.
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -19,6 +20,14 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
 class SourceError(RuntimeError):
     """A temperature could not be read."""
+
+
+def _celsius(value: Any) -> float:
+    """``value`` as a finite temperature; raises ValueError otherwise."""
+    number = float(value)
+    if not math.isfinite(number) or not -60.0 <= number <= 100.0:
+        raise ValueError(f"{value!r} is not a cell temperature")
+    return number
 
 
 class CellTemperature(Protocol):
@@ -64,31 +73,38 @@ class HttpTemperature:
         if not response.is_success:
             raise SourceError(f"temperature: HTTP {response.status_code}")
         try:
-            return float(json_path(response.json(), self._path))
+            return _celsius(json_path(response.json(), self._path))
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise SourceError(f"temperature: nothing usable at {self._path!r} ({error})") from error
 
 
 class InfluxTemperature:
-    """A temperature from an InfluxDB 3 SQL query returning one row with one numeric column."""
+    """A temperature from an InfluxDB 3 SQL query returning one row with one value column.
+
+    A ``time`` column may come along; any other column besides the value is refused, so a query
+    whose intended column is empty fails instead of reading a neighbour.
+    """
 
     def __init__(self, sink: Influx3Sink, sql: str) -> None:
         self._sink = sink
         self._sql = sql
 
     async def read(self) -> float:
-        """The first column of the first row."""
+        """The value column of the first row."""
         try:
             rows = await self._sink.query(self._sql)
-        except QueryError as error:
+        except (QueryError, ValueError) as error:
             raise SourceError(f"temperature: {error}") from error
-        if not rows:
+        if not rows or not isinstance(rows[0], dict):
             raise SourceError("temperature: the query returned no row")
-        value = next((v for k, v in rows[0].items() if k != "time"), None)
+        values = [v for k, v in rows[0].items() if k != "time"]
+        if len(values) != 1:
+            count = len(values)
+            raise SourceError(f"temperature: the query must return one value column, not {count}")
         try:
-            return float(value)  # type: ignore[arg-type]
+            return _celsius(values[0])
         except (TypeError, ValueError) as error:
-            raise SourceError(f"temperature: not a number ({value!r})") from error
+            raise SourceError(f"temperature: not a number ({values[0]!r})") from error
 
 
 class OpenMeteo:

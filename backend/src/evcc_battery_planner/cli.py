@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 
 import httpx2
 from jigkit.heartbeat import Heartbeat
@@ -26,8 +27,8 @@ from evcc_battery_planner.controller import (
     Controller,
     describe,
 )
-from evcc_battery_planner.evcc import Evcc, EvccError
-from evcc_battery_planner.forecast import QUARTER
+from evcc_battery_planner.evcc import Evcc
+from evcc_battery_planner.forecast import QUARTER, quarter_start
 from evcc_battery_planner.settings import Settings
 from evcc_battery_planner.temperature import (
     CellTemperature,
@@ -37,6 +38,9 @@ from evcc_battery_planner.temperature import (
 )
 
 logger = logging.getLogger("evcc_battery_planner")
+
+#: How long after a quarter-hour starts to plan, so evcc has read the new quarter-hour's values.
+PLAN_DELAY = timedelta(seconds=20)
 
 
 def data_dir_problem(settings: Settings) -> str | None:
@@ -99,6 +103,24 @@ def controller(settings: Settings, client: httpx2.AsyncClient, **kwargs: object)
     )
 
 
+def seconds_to_next_plan(now: datetime) -> float:
+    """Seconds until PLAN_DELAY after the next quarter-hour starts."""
+    start = quarter_start(now) + QUARTER + PLAN_DELAY
+    return (start - now).total_seconds()
+
+
+async def plan_loop(ctl: Controller, stop: asyncio.Event) -> None:
+    """Plan now, then just after every quarter-hour starts, until ``stop`` is set.
+
+    Planning at the start of each quarter-hour means the plan's first step covers that whole
+    quarter-hour from a fresh reading of the battery.
+    """
+    while not stop.is_set():
+        await ctl.tick_plan()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), seconds_to_next_plan(ctl.clock()))
+
+
 async def run(settings: Settings) -> None:
     """Plan every PLAN_SECONDS and keep the mode every KEEP_SECONDS until SIGTERM or SIGINT."""
     stop = asyncio.Event()
@@ -114,10 +136,6 @@ async def run(settings: Settings) -> None:
             beat_task = asyncio.create_task(heartbeat.run(), name="heartbeat")
         ctl = controller(settings, client, on_plan=heartbeat.beat if heartbeat else lambda: None)
 
-        async def plan_tick() -> None:
-            await ctl.tick_plan()
-
-        planner = TickLoop(plan_tick, PLAN_SECONDS, name="planner")
         keeper = TickLoop(ctl.tick_keep, KEEP_SECONDS, name="keeper")
         logger.info(
             "planning the battery behind %s in %s mode%s",
@@ -125,11 +143,11 @@ async def run(settings: Settings) -> None:
             settings.mode,
             " (nothing is written to evcc)" if settings.mode == "shadow" else "",
         )
-        planner.start()
+        planner = asyncio.create_task(plan_loop(ctl, stop), name="planner")
         keeper.start()
         await stop.wait()
         await keeper.stop()
-        await planner.stop()
+        await planner
         await ctl.release()
         if beat_task:
             beat_task.cancel()
@@ -144,7 +162,7 @@ async def once(settings: Settings) -> int:
         ctl = controller(settings, client)
         try:
             plan = await ctl.make_plan()
-        except (EvccError, RuntimeError) as error:
+        except Exception as error:  # noqa: BLE001 - one line for the person running the command
             print(f"cannot plan: {error}", file=sys.stderr)
             return 1
     print(describe(plan))

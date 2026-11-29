@@ -24,9 +24,11 @@ from evcc_battery_planner.model import Battery
 
 ACTIONS = ("normal", "hold", "charge")
 STEP_HOURS = 0.25
+#: The largest step between the stored energies the value function is computed at.
 ENERGY_STEP_KWH = 0.1
-#: Cell temperatures the value function is computed at, for a temperature-aware battery.
-TEMP_GRID_C = np.arange(-5.0, 36.0, 1.0)
+#: Cell temperatures the value function is computed at, for a temperature-aware battery; outside
+#: them a temperature is read at the nearest end.
+TEMP_GRID_C = np.arange(-20.0, 46.0, 1.0)
 #: Without a temperature effect the temperature is irrelevant; two points keep the interpolation
 #: uniform at a twentieth of the work.
 FLAT_GRID_C = np.array([0.0, 1.0])
@@ -34,31 +36,36 @@ FLAT_GRID_C = np.array([0.0, 1.0])
 
 @dataclass(frozen=True)
 class Slot:
-    """One quarter-hour of the horizon as forecast at planning time."""
+    """One quarter-hour of the horizon as forecast at planning time.
+
+    ``hours`` is the time the step lasts: a quarter-hour, or less for the first step of a plan made
+    part-way through one.
+    """
 
     buy: float  #: €/kWh paid for grid import
     sell: float  #: €/kWh received for export
     net_kw: float  #: house load minus solar, average kW (negative: solar surplus)
     outdoor_c: float  #: outdoor temperature
+    hours: float = STEP_HOURS
 
 
 @dataclass(frozen=True)
 class Step:
-    """One quarter-hour of a plan."""
+    """One step of a plan."""
 
     action: str
     stored_kwh: float  #: stored energy at the start of the quarter-hour
     cell_c: float  #: coldest-cell temperature at the start
     battery_kw: float  #: positive charging, negative discharging
     grid_kw: float  #: positive import, negative export
-    cost: float  #: € for the quarter-hour
+    cost: float  #: € for the step
 
 
 def _transition(
     battery: Battery, slot: Slot, action: str, stored: np.ndarray, cell: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Next stored energy, next cell temperature, battery kW and grid kW for one action."""
-    eff, h = battery.efficiency, STEP_HOURS
+    eff, h = battery.efficiency, slot.hours
     room_kw = np.maximum(battery.max_kwh - stored, 0.0) / (eff * h)
     avail_kw = np.maximum(stored - battery.min_kwh, 0.0) * eff / h
     climit = battery.charge_limit(cell, stored)
@@ -81,15 +88,15 @@ def _transition(
 
 
 def _cost(slot: Slot, grid_kw: np.ndarray) -> np.ndarray:
-    """€ for a quarter-hour at the given grid power."""
-    return np.where(grid_kw > 0, grid_kw * slot.buy, grid_kw * slot.sell) * STEP_HOURS
+    """€ for a step at the given grid power."""
+    return np.where(grid_kw > 0, grid_kw * slot.buy, grid_kw * slot.sell) * slot.hours
 
 
 def _interp2(
     values: np.ndarray, energy: np.ndarray, temp: np.ndarray, e_grid: np.ndarray, t_grid: np.ndarray
 ) -> np.ndarray:
     """Bilinear interpolation of ``values`` (energy × temperature grid) at the given points."""
-    ei = np.clip((energy - e_grid[0]) / ENERGY_STEP_KWH, 0, len(e_grid) - 1 - 1e-9)
+    ei = np.clip((energy - e_grid[0]) / (e_grid[1] - e_grid[0]), 0, len(e_grid) - 1 - 1e-9)
     ti = np.clip((temp - t_grid[0]) / (t_grid[1] - t_grid[0]), 0, len(t_grid) - 1 - 1e-9)
     e0, t0 = ei.astype(int), ti.astype(int)
     fe, ft = ei - e0, ti - t0
@@ -114,7 +121,10 @@ def plan(
     """
     if not slots:
         return []
-    e_grid = np.arange(battery.min_kwh, battery.max_kwh + ENERGY_STEP_KWH, ENERGY_STEP_KWH)
+    if battery.max_kwh <= battery.min_kwh:
+        raise ValueError("the battery's maximum charge level must be above its minimum")
+    points = int(np.ceil((battery.max_kwh - battery.min_kwh) / ENERGY_STEP_KWH)) + 1
+    e_grid = np.linspace(battery.min_kwh, battery.max_kwh, max(points, 2))
     t_grid = TEMP_GRID_C if battery.temperature_aware else FLAT_GRID_C
     stored, cell = np.meshgrid(e_grid, t_grid, indexing="ij")
     values = [np.empty(0)] * (len(slots) + 1)

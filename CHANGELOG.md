@@ -16,3 +16,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Optional temperature-aware planning: `CHARGE_CURVE`, a cell temperature from a JSON endpoint or
   an InfluxDB 3 query, and an outdoor forecast from Open-Meteo.
 - `once` prints one plan without writing anything.
+- `CAPACITY_KWH`, `MIN_SOC` and `MAX_SOC` for what evcc doesn't report; planning stops with a
+  message naming the setting when evcc reports no capacity or minimum charge level.
+- In active mode, the battery is handed back to evcc for 75 seconds at start-up and after any gap
+  in the mode calls, so that evcc's watchdog is armed again before a mode is set.

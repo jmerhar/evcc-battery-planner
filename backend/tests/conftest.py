@@ -69,6 +69,8 @@ class FakeEvcc:
     home_kwh: float = 0.25
     car_kwh: float = 0.0
     has_battery: bool = True
+    controllable: bool = True
+    modes_offered: list[str] = field(default_factory=lambda: ["normal", "holddischarge", "charge"])
     fail: dict[str, int] = field(default_factory=dict)  # path prefix -> status code
     modes: list[str] = field(default_factory=list)
     released: int = 0
@@ -88,10 +90,11 @@ class FakeEvcc:
                     "capacity": self.capacity,
                     "devices": [
                         {
+                            "capacity": self.capacity,
                             "minSoc": self.min_soc,
                             "maxSoc": self.max_soc,
-                            "controllable": True,
-                            "modes": ["normal", "holddischarge", "charge"],
+                            "controllable": self.controllable,
+                            "modes": self.modes_offered,
                         }
                     ],
                 }

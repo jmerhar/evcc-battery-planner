@@ -27,14 +27,18 @@ class Settings(AppSettings):
     #: What an exported kWh is worth: evcc's feed-in tariff, or the grid price (net metering).
     export_price: Literal["feedin", "grid"] = "feedin"
 
-    #: The battery's limits; capacity and charge-level limits come from evcc.
+    #: Overrides of what evcc reports: capacity in kWh, minimum and maximum charge level in percent.
+    capacity_kwh: float | None = Field(None, gt=0)
+    min_soc: float | None = Field(None, ge=0, lt=100)
+    max_soc: float | None = Field(None, gt=0, le=100)
+    #: The battery's limits.
     max_charge_kw: float = Field(5.0, gt=0)
     max_discharge_kw: float = Field(5.0, gt=0)
     efficiency: float = Field(0.95, gt=0.5, le=1.0)
     #: Coldest-cell temperature against charge limit, "°C:kW,°C:kW,…". Needs a temperature source.
     charge_curve: str | None = None
     #: Above this charge level (percent) charging is tapered to TOP_CHARGE_KW.
-    top_soc: float | None = Field(None, gt=0, lt=100)
+    top_soc: float | None = Field(None, ge=50, lt=100)
     top_charge_kw: float = Field(3.0, gt=0)
     #: Thermal model, used with a charge curve (see README.md).
     heat_per_kw: float = Field(0.745, ge=0)
@@ -83,6 +87,12 @@ class Settings(AppSettings):
             raise ValueError(
                 "CHARGE_CURVE needs a temperature source: TEMPERATURE_URL or TEMPERATURE_INFLUX_*"
             )
+        if sources and not self.charge_curve:
+            raise ValueError(
+                "a temperature source is set but no CHARGE_CURVE, so it would not be read"
+            )
+        if self.min_soc is not None and self.max_soc is not None and self.min_soc >= self.max_soc:
+            raise ValueError("MIN_SOC must be below MAX_SOC")
         if self.charge_curve and (self.latitude is None or self.longitude is None):
             raise ValueError("CHARGE_CURVE needs LATITUDE and LONGITUDE for the outdoor forecast")
         self.protected()
@@ -120,4 +130,8 @@ class Settings(AppSettings):
             active=self.mode == "active",
             protected_loadpoints=self.protected(),
             export_at_grid_price=self.export_price == "grid",
+            capacity_kwh=self.capacity_kwh,
+            min_soc=self.min_soc,
+            max_soc=self.max_soc,
+            zone=self.zone,
         )

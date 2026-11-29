@@ -44,6 +44,12 @@ class Weather:
         return [(START + timedelta(hours=h), 2.0) for h in range(-24, 72)]
 
 
+def armed(ctl):
+    """A controller whose last mode call just succeeded, so the next one goes straight to evcc."""
+    ctl._call_ok_at = ctl.clock.now
+    return ctl
+
+
 def make(fake, tmp_path, battery=PLAIN, active=False, protect=frozenset({1}), **kwargs):
     return Controller(
         Evcc(fake.client(), "http://evcc"),
@@ -183,6 +189,7 @@ async def test_shadow_mode_never_writes(fake, tmp_path):
 async def test_active_mode_renews_and_records_once_per_quarter(fake, tmp_path):
     ctl = make(fake, tmp_path, active=True)
     await ctl.tick_plan()
+    armed(ctl)
     await ctl.tick_keep()
     await ctl.tick_keep()
     action = ctl.current.steps[0].action
@@ -192,6 +199,7 @@ async def test_active_mode_renews_and_records_once_per_quarter(fake, tmp_path):
     )
     assert len((tmp_path / DECISIONS_FILE).read_text().splitlines()) == 1
     ctl.clock.now = NOW + timedelta(minutes=15)
+    armed(ctl)
     await ctl.tick_keep()
     assert len((tmp_path / DECISIONS_FILE).read_text().splitlines()) == 2
 
@@ -200,6 +208,7 @@ async def test_normal_becomes_hold_while_a_protected_point_charges(fake, tmp_pat
     fake.loadpoints = [{"title": "Car", "charging": True, "chargePower": 7000}]
     ctl = make(fake, tmp_path, active=True)
     await ctl.tick_plan()
+    armed(ctl)
     ctl.current.steps = [ctl.current.steps[8]] * 16  # a normal step
     assert ctl.current.steps[0].action == "normal"
     await ctl.tick_keep()
@@ -210,6 +219,7 @@ async def test_normal_stays_normal_when_nothing_is_protected(fake, tmp_path):
     fake.loadpoints = [{"title": "Car", "charging": True, "chargePower": 7000}]
     ctl = make(fake, tmp_path, active=True, protect=frozenset())
     await ctl.tick_plan()
+    armed(ctl)
     ctl.current.steps = [ctl.current.steps[8]] * 16
     await ctl.tick_keep()
     assert fake.modes == ["normal"]
@@ -218,6 +228,7 @@ async def test_normal_stays_normal_when_nothing_is_protected(fake, tmp_path):
 async def test_unknown_charging_state_holds_to_be_safe(fake, tmp_path):
     ctl = make(fake, tmp_path, active=True)
     await ctl.tick_plan()
+    armed(ctl)
     ctl.current.steps = [ctl.current.steps[8]] * 16
     fake.fail = {"/api/state": 500}
     await ctl.tick_keep()
@@ -242,6 +253,7 @@ async def test_a_plan_that_does_not_cover_now_has_no_action(fake, tmp_path):
 async def test_a_failed_mode_write_is_logged(fake, tmp_path, caplog):
     ctl = make(fake, tmp_path, active=True)
     await ctl.tick_plan()
+    armed(ctl)
     fake.fail = {"/api/batterymode": 500}
     await ctl.tick_keep()
     assert "setting the battery mode failed" in caplog.text
