@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evcc-battery-planner"
+version = "0.1.0"
+description = "Plans an evcc home battery against dynamic prices, the house's expected use and the battery's temperature-dependent charge limit"
+requires-python = ">=3.14"
+license = "MIT"
+dependencies = [
+    "jigkit[heartbeat,influx]==0.21.0",
+    "httpx2>=2.16",
+    "numpy>=2.3",
+    "pydantic>=2.13",
+    "pydantic-settings>=2.15",
+    # Time zones for TZ, which the slim base image may not carry.
+    "tzdata>=2026.5",
+]
+
+[project.optional-dependencies]
+test = [
+    "jigkit[testing]==0.21.0",
+    "pytest>=9.1",
+    "pytest-asyncio>=1.4",
+    "pytest-cov>=7.1",
+    "ruff>=0.16",
+]
+
+[project.scripts]
+evcc-battery-planner = "evcc_battery_planner.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/jmerhar/evcc-battery-planner"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/evcc_battery_planner"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["evcc_battery_planner"]
+# The controller is async. Coverage's sys.monitoring core (COVERAGE_CORE=sysmon, set in
+# bin/test-backend.sh) traces lines after `await`, which the legacy C core under-reports.
+branch = true
+omit = ["*/tests/*", "*/__main__.py"]

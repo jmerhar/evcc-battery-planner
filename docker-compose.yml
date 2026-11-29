@@ -1,0 +1,35 @@
+# evcc-battery-planner, as one service. Add it to the compose file evcc runs in (or see README.md
+# for other setups). This file stands alone: `docker compose up -d` next to it is enough to try it.
+services:
+  evcc-battery-planner:
+    image: ghcr.io/jmerhar/evcc-battery-planner:0.1
+    container_name: evcc-battery-planner
+    restart: unless-stopped
+    environment:
+      # Where this container reaches evcc: its service name in the same compose file.
+      EVCC_URL: ${EVCC_URL:-http://evcc:7070}
+      TZ: ${TZ:-UTC}
+      # Plans and logs without changing evcc. Set it to active once the plans look right, and only
+      # when nothing else (a supplier's app, evcc's own battery settings) controls the battery.
+      MODE: ${MODE:-shadow}
+      # Charging points the battery must not cover, counted from 1 (the car, usually).
+      PROTECT_LOADPOINTS: ${PROTECT_LOADPOINTS:-1}
+      # What an exported kWh is worth: feedin (evcc's feed-in tariff) or grid (net metering).
+      EXPORT_PRICE: ${EXPORT_PRICE:-feedin}
+      # Optional: the battery's coldest-cell temperature, for a battery whose charge limit falls in
+      # the cold. See README.md.
+      TEMPERATURE_URL: ${TEMPERATURE_URL:-}
+      TEMPERATURE_JSON_PATH: ${TEMPERATURE_JSON_PATH:-}
+      LATITUDE: ${LATITUDE:-}
+      LONGITUDE: ${LONGITUDE:-}
+    volumes:
+      # Its plans, status and log. A named volume, so it starts out writable by the container's user.
+      - battery-planner-data:/data
+    # Nothing in the image is written at run time apart from /data.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+
+volumes:
+  battery-planner-data:
