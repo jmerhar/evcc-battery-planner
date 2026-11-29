@@ -76,27 +76,51 @@ without writing anything.
 
 ## Settings
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `EVCC_URL` | `http://evcc:7070` | evcc's address, as the container reaches it |
-| `EVCC_API_KEY` / `_FILE` | | for an evcc (or proxy) that requires a bearer token |
-| `MODE` | `shadow` | `shadow` plans and logs; `active` also sets evcc's battery mode |
-| `PROTECT_LOADPOINTS` | | charging points the battery should not cover, counted from 1, comma-separated (usually the car; the example compose file sets `1`). Their history is left out of the forecast, and while one draws power the plan's `normal` becomes `holddischarge`, checked every 30 seconds. Each needs a title of its own in evcc, which is how evcc's history names it |
-| `EXPORT_PRICE` | `feedin` | what an exported kWh is worth: `feedin` (evcc's feed-in tariff, nothing without one) or `grid` (net metering) |
-| `MAX_CHARGE_KW` | `5` | the battery's charge limit |
-| `MAX_DISCHARGE_KW` | `5` | the battery's discharge limit |
-| `EFFICIENCY` | `0.95` | one-way efficiency, charging and discharging alike |
-| `TOP_SOC`, `TOP_CHARGE_KW` | unset, `3` | above `TOP_SOC` percent (50–99) the charge limit is at most `TOP_CHARGE_KW` (many batteries taper near full) |
-| `CAPACITY_KWH` | from evcc | the battery's capacity, when evcc doesn't report it for every battery |
-| `MIN_SOC`, `MAX_SOC` | from evcc | the lowest and highest charge level to plan with, in percent, when evcc doesn't report them or you want others |
-| `HEARTBEAT_URL` / `_FILE` | | a push monitor called after each successful plan; in active mode only while evcc accepts the planner's modes |
-| `TZ` | `UTC` | time zone for the log |
-| `LOG_LEVEL` | `INFO` | |
+All settings are environment variables. Most installations only need the first group; the
+battery's capacity and charge levels come from evcc.
 
-The battery's capacity and its minimum and maximum charge levels come from evcc when it reports
-them. Without a capacity for every battery, or without a minimum charge level, the planner stops
-with a message naming the setting to add (`CAPACITY_KWH`, `MIN_SOC`); the minimum matters because
-the battery stops discharging there whatever the plan assumes.
+**Essential**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `EVCC_URL` | `http://evcc:7070` | Where this container reaches evcc. |
+| `TZ` | `UTC` | Your time zone, for the log and for the house's daily rhythm in the forecast. |
+| `MODE` | `shadow` | `shadow` plans and logs without changing evcc; `active` also sets evcc's battery mode. See [Shadow mode first](#shadow-mode-first). |
+| `PROTECT_LOADPOINTS` | none | Charging points the battery should not cover, counted from 1 in the order evcc's main page shows them, comma-separated: usually the car, `1`. See [Protected charging points](#protected-charging-points). |
+| `EXPORT_PRICE` | `feedin` | What an exported kWh is worth: `feedin` (evcc's feed-in tariff, nothing without one) or `grid` (net metering). |
+
+**Often used**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MAX_CHARGE_KW`, `MAX_DISCHARGE_KW` | `5`, `5` | The battery's charge and discharge limits, from its datasheet. |
+| `HEARTBEAT_URL` | none | A push monitor (e.g. Uptime Kuma or healthchecks.io), called after each successful plan; in active mode only while evcc accepts the planner's modes. Or `HEARTBEAT_URL_FILE`. |
+| `CAPACITY_KWH` | from evcc | The battery's usable capacity, if evcc doesn't report it for every battery. |
+| `MIN_SOC`, `MAX_SOC` | from evcc | The lowest and highest charge level to plan with, in percent, if evcc doesn't report them or you want others. |
+
+Without a capacity for every battery, or without a minimum charge level, the planner stops with a
+message naming the setting to add. The minimum matters because the battery stops discharging there
+whatever the plan assumes.
+
+**Advanced**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `EFFICIENCY` | `0.95` | One-way efficiency, charging and discharging alike. |
+| `TOP_SOC`, `TOP_CHARGE_KW` | off, `3` | Above `TOP_SOC` percent (50–99) the charge limit is at most `TOP_CHARGE_KW`, for a battery that tapers near full. |
+| `EVCC_API_KEY` | none | evcc's API key, only for an evcc that requires one. Or `EVCC_API_KEY_FILE`. |
+| `LOG_LEVEL` | `INFO` | `DEBUG` for more detail. |
+
+The settings for a battery whose charge limit falls in the cold are in
+[their own section](#batteries-that-charge-slower-in-the-cold).
+
+### Protected charging points
+
+The battery covers the house and any charging point that isn't protected, such as a heat pump
+evcc reports as a charging point. A protected charging point's history is left out of the house's
+forecast, and while it draws power (checked every 30 seconds) the plan's `normal` becomes
+`holddischarge`, so the battery doesn't empty into the car. Each protected charging point needs a
+title of its own in evcc, because that is how evcc's energy history names it.
 
 ## Batteries that charge slower in the cold
 
@@ -107,32 +131,37 @@ more charging quarter-hours in the cold (buying slightly dearer ones rather than
 it counts on the cells warming while the battery works, so one long charge can reach a higher limit
 than the same quarter-hours spread out.
 
-It needs three things:
+It needs a charge curve, the cells' temperature and the battery's location:
 
-- **`CHARGE_CURVE`**: the coldest cell's temperature against the charge limit, as `°C:kW` pairs,
-  interpolated between them and held beyond the ends. Read it from your battery's own data: plot
-  the BMS's advertised charge limit (or the charge power on nights it was the limit) against the
-  coldest-cell temperature. One outdoor LFP pack gave
-  `5:1.96,7:2.36,9:3.1,11:3.88,13:4.75,15:5.49,17:6.37,19:7.2,21:9.64,23:10`.
-- **A cell temperature source**, read before every plan. A reading that isn't a plausible
-  temperature (between −60 and 100 °C) is refused, and the plan waits for the next one. evcc does not report cell temperatures, so
-  it comes from wherever yours are recorded:
-  - `TEMPERATURE_URL`: any endpoint answering JSON, with `TEMPERATURE_JSON_PATH` the dotted path to
-    the value (`state` for a Home Assistant sensor at `/api/states/sensor.…`; `attributes.min_cell`,
-    `cells.0.temp` and so on). `TEMPERATURE_TOKEN` / `_FILE` is sent as a bearer token.
-  - or `TEMPERATURE_INFLUX_URL`, `TEMPERATURE_INFLUX_DATABASE`, `TEMPERATURE_INFLUX_TOKEN` / `_FILE`
-    and `TEMPERATURE_INFLUX_QUERY`: an InfluxDB 3 SQL query returning one row with one value column
-    (and optionally `time`), for example
-    `SELECT min_cell_temperature FROM battery WHERE time > now() - INTERVAL '5 minutes' ORDER BY time DESC LIMIT 1`.
-- **`LATITUDE` and `LONGITUDE`**: the battery's location, for the outdoor temperature forecast from
-  [Open-Meteo](https://open-meteo.com) that the cells cool towards.
+| Variable | Default | What it does |
+|---|---|---|
+| `CHARGE_CURVE` | off | The coldest cell's temperature against the charge limit, as `°C:kW` pairs, e.g. `5:2,13:4.75,22:10`. Interpolated between the points and held beyond the ends. |
+| `TEMPERATURE_URL` | none | A JSON endpoint answering the coldest cell's temperature, such as a Home Assistant sensor (`/api/states/sensor.…`). |
+| `TEMPERATURE_JSON_PATH` | `state` | The dotted path to the value in that answer: `state`, `attributes.min_cell`, `cells.0.temp` and so on. |
+| `TEMPERATURE_TOKEN` | none | Sent as a bearer token to `TEMPERATURE_URL`. Or `TEMPERATURE_TOKEN_FILE`. |
+| `TEMPERATURE_INFLUX_URL`, `TEMPERATURE_INFLUX_DATABASE`, `TEMPERATURE_INFLUX_QUERY` | none | Instead of `TEMPERATURE_URL`: an InfluxDB 3 SQL query returning one row with one value column (and optionally `time`). |
+| `TEMPERATURE_INFLUX_TOKEN` | none | The InfluxDB token, read access is enough. Or `TEMPERATURE_INFLUX_TOKEN_FILE`. |
+| `LATITUDE`, `LONGITUDE` | none | The battery's location, for the outdoor temperature forecast from [Open-Meteo](https://open-meteo.com) that the cells cool towards. |
+| `HEAT_PER_KW`, `HEAT_PER_KW2`, `HEAT_OFFSET`, `COOLING_PER_HOUR` | `0.745`, `0.044`, `0.08`, `0.18` | The thermal model, below. |
 
-The thermal model is simple: the cells warm by `HEAT_PER_KW` °C per hour per kW of battery power
-(charging or discharging) plus `HEAT_PER_KW2` per kW² while charging and `HEAT_OFFSET` constantly,
-and close `COOLING_PER_HOUR` of the gap to the outdoor temperature per hour. The defaults (0.745,
-0.044, 0.08 and 0.18) come from the same outdoor pack, fitted over three weeks of winter data with a
-mean error of 0.8 °C. Fit your own from cell temperature, battery power and outdoor temperature if
-yours differs.
+**The charge curve.** Read it from your battery's own data: plot the BMS's advertised charge limit
+(or the charge power on nights when that was the limit) against the coldest-cell temperature. One
+outdoor LFP pack gave
+`5:1.96,7:2.36,9:3.1,11:3.88,13:4.75,15:5.49,17:6.37,19:7.2,21:9.64,23:10`.
+
+**The cells' temperature** is read before every plan, from `TEMPERATURE_URL` or the InfluxDB query
+(set one of them). evcc doesn't report cell temperatures, so it comes from wherever yours are
+recorded. For example, with InfluxDB:
+`SELECT min_cell_temperature FROM battery WHERE time > now() - INTERVAL '5 minutes' ORDER BY time DESC LIMIT 1`.
+A reading that isn't a plausible temperature (between −60 and 100 °C) is refused, and the plan
+waits for the next one.
+
+**The thermal model** is simple: the cells warm by `HEAT_PER_KW` °C per hour per kW of battery
+power (charging or discharging), plus `HEAT_PER_KW2` per kW² while charging and `HEAT_OFFSET`
+constantly, and close `COOLING_PER_HOUR` of the gap to the outdoor temperature per hour. The
+defaults come from the same outdoor pack, fitted over three weeks of winter data with a mean error
+of 0.8 °C. Fit your own from cell temperature, battery power and outdoor temperature if yours
+differs.
 
 ## Files
 
