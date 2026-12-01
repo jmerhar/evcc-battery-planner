@@ -3,13 +3,14 @@
 In ``shadow`` mode nothing is written to evcc: each plan and each decision are logged and
 recorded, so the planner can run beside another controller and be judged before it takes over.
 In ``active`` mode the current quarter-hour's mode is sent to evcc every 30 seconds. evcc drops an
-external mode about a minute after the last call, so a planner that stops leaves the battery in
-evcc's normal operation.
+external mode a minute (plus up to one control cycle) after the last call, so a planner that stops
+leaves the battery in evcc's normal operation.
 
-evcc only starts that watchdog when an external mode is set while its watchdog timer is clear, and
-it clears the timer one control cycle after the watchdog fires. A call landing in between would
-leave the battery without a watchdog. So after any gap in the calls, the planner first hands the
-battery back to evcc and waits longer than a control cycle before setting a mode again.
+evcc 0.320 and earlier start that watchdog only when an external mode is set while its timer is
+clear, and clear the timer one control cycle after the watchdog fires; a call landing in between
+leaves the battery without a watchdog (evcc#36730, fixed upstream by checking the expiry in the
+control loop). So after any gap in the calls, the planner first hands the battery back to evcc and
+waits longer than a control cycle before setting a mode again, which works on either.
 """
 
 from __future__ import annotations

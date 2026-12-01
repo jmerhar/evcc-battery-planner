@@ -3,6 +3,15 @@
 Notable changes to evcc-battery-planner. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- The README describes how long evcc keeps an external battery mode in versions after 0.320, which
+  check the expiry in their control loop
+  ([evcc#36740](https://github.com/evcc-io/evcc/pull/36740)); the planner's hand-back after a gap
+  in its calls works on both.
+
 ## 0.1.0 — 2026-11-29
 
 ### Added

@@ -29,16 +29,19 @@ the price spread doesn't pay for the losses.
 ## How it controls the battery
 
 It uses evcc's external battery mode, `POST /api/batterymode/{normal|holddischarge|charge}`, renewed
-every 30 seconds. evcc drops an external mode about a minute after the last call, so a planner that
-stops, crashes or loses its plan leaves the battery in evcc's normal operation. While an external
-mode is set it takes precedence over evcc's own battery settings (grid charging below a price,
-discharge control while a car charges).
+every 30 seconds. evcc drops an external mode a minute (plus up to one control cycle) after the
+last call, so a planner that stops, crashes or loses its plan leaves the battery in evcc's normal
+operation. While an external mode is set it takes precedence over evcc's own battery settings (grid
+charging below a price, discharge control while a car charges).
 
-evcc starts that watchdog only when a mode is set while its watchdog timer is clear, and it clears
-the timer one control cycle after the watchdog fires. So at start-up, and after any gap of more
-than 50 seconds between successful calls, the planner first hands the battery back to evcc
+In evcc 0.320 and earlier that watchdog is only started when a mode is set while its timer is
+clear, and the timer is cleared one control cycle after the watchdog fires
+([evcc#36730](https://github.com/evcc-io/evcc/issues/36730)). So at start-up, and after any gap of
+more than 50 seconds between successful calls, the planner first hands the battery back to evcc
 (`DELETE /api/batterymode`) and waits 75 seconds before setting a mode again. During that time the
-battery runs in evcc's normal operation.
+battery runs in evcc's normal operation. Later evcc versions check the expiry in their control loop
+instead, so a mode lapses on the first control cycle after the minute; the planner's hand-back
+works the same way there.
 
 In active mode the planner refuses to plan for a battery evcc reports as not controllable, or
 without all three modes.
