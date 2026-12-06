@@ -23,6 +23,7 @@ has only this repository, evcc and the public repositories it links to.
 - `evcc.py` is the only module that talks to evcc's API; `temperature.py` holds the optional
   cell-temperature sources and the outdoor forecast. `forecast.py` shapes their data into the
   optimiser's quarter-hours, as pure functions.
+- `docs/ideas/` holds designs that aren't implemented yet.
 - `bin/` holds the project's own scripts; lint, versioning and releases come from jmerhar/devtools,
   fetched into `.devtools/` as `devtools.toml` lists.
 
